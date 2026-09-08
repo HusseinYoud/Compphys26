@@ -1,0 +1,15 @@
+*.url
+*.pdf
+# LaTeX build files
+*.aux
+*.log
+*.nav
+*.out
+*.toc
+*.snm
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+
+# Build/output folders
+out/
