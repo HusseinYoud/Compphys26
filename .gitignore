@@ -13,3 +13,6 @@
 
 # Build/output folders
 out/
+
+#Ignore my portfolio files
+/Portfolio/
