@@ -1,6 +1,9 @@
 import numpy as np
 import matplotlib.pyplot as plt
-
+from scipy.special import gammaln
+from Uge7.week07 import DescriptorBase
+from scipy.spatial.distance import pdist
+import torch
 #Hele filen skal måske laves om til en masse små klasser i stedet inde i en lille fil. Det vil gøre det nemmere at genbruge koden i andre sammenhænge.
 class Node:
     def __init__(self,index,energy):
@@ -16,8 +19,8 @@ class harmonic_oscillator:
         self._kt = kt
         self.N = N
         self._sample = None
-        self.potential =  lambda x : self.spring.potential(x)
-        self.probdens =  lambda x : (np.sqrt(self.spring.k / (2 * np.pi * self.kt ))* np.exp(-self.potential(x) / self.kt))
+        self.potential_energy =  lambda x : self.spring.potential_energy(x)
+        self.probdens =  lambda x : (np.sqrt(self.spring.k / (2 * np.pi * self.kt ))* np.exp(-self.potential_energy(x) / self.kt))
         self.sites = np.linspace(-self.xmax, self.xmax, self.N)
         self.current_index = self.N // 2
 
@@ -50,7 +53,7 @@ class harmonic_oscillator:
         
         current_x = self.sites[self.current_index]
         proposed_x = self.sites[proposed_index]
-        delta_e = (self.spring.potential(proposed_x) - self.spring.potential(current_x))
+        delta_e = (self.spring.potential_energy(proposed_x) - self.spring.potential_energy(current_x))
         acceptance = min(1,np.exp(-delta_e / self.kt))
         if np.random.rand() < acceptance:
             self.current_index = proposed_index
@@ -67,7 +70,7 @@ class harmonic_oscillator:
 
     def plot(self,ax, use_sample = False):
         xs = np.linspace(-self.xmax,self.xmax,10000)
-        V = self.potential(xs)
+        V = self.potential_energy(xs)
         v_avg_exact = self.numerical_int()
         P = self.probdens(xs)
 
@@ -95,7 +98,7 @@ class harmonic_oscillator:
 
     def sample_average(self, observable=None):
         if observable is None:
-            observable = self.potential
+            observable = self.potential_energy
 
         values = [observable(x) for x in self.sample]
 
@@ -110,7 +113,7 @@ class harmonic_oscillator:
 
     def numerical_int(self, observable = None):
         if observable is None:
-            observable = self.potential
+            observable = self.potential_energy
         xs = np.linspace(-self.xmax,self.xmax,10000)
         numerator = np.trapezoid(observable(xs) * self.probdens(xs),xs) #Trapezoidal integration finds int v(x)P(x) dx 
         denominator = np.trapezoid(self.probdens(xs),xs) ##Trapezoidal integration finds int P(x) dx 
@@ -157,7 +160,7 @@ class MolDynSystem():
         self.kT = kT
 
     def potential_energy(self):
-        return self.calc.potential(self.x)
+        return self.calc.potential_energy(self.x)
 
     def thermalize(self):
         self.v = np.random.normal(0, np.sqrt(self.kT))
@@ -275,7 +278,7 @@ class monte_carlo_opti:
         ax.set_title('Potential')
 
     def proposed_state(self):
-        j = np.random.rand()
+        j = np.random.rand() #Noget med at den ikke forslår bevægelse i begge retninger, men egentlig kun i positive retninger?
         return self.state + j
 
     def metropolis_Monte(self,n_steps):
@@ -342,10 +345,306 @@ class Statesystem:
             probabil = counts/n_steps
         return probabil
 
+def entropy(E, N, kb = 1, hbar_omega = 1, delta_E = 1):
+    E = np.asarray(E, dtype = float)
 
-#Forsøg på at lave en funktion som kan plotte alt som skal plottes: 
+    log_Omega = ((N - 1) * np.log(E) - gammaln(N) - N * np.log(hbar_omega) + np.log(delta_E)) 
+    return kb * log_Omega
+
+
+class LatticeSystem:
+    def __init__(self,size = 3):
+        self.size = size
+        self.sites = []
+        for y in range(self.size):
+            for x in range(self.size):
+                self.sites.append((x,y))
+
+        self.microstates = []
+
+        for i in range(len(self.sites)):
+            for j in range(i + 1, len(self.sites)):
+                self.microstates.append((self.sites[i], self.sites[j]))
+        self.Energy = np.array([self.potential_energy(state) for state in self.microstates])
+
+    def potential_energy(self, state):
+            position1, position2 = state
+            dx = abs(position1[0] - position2[0])
+            dy = abs(position1[1] - position2[1])
+
+            if dx + dy == 1:
+                return -0.5
+            elif dx == 1 and dy == 1:
+                return -0.25
+
+            return 0.0
+
+    def count_microstates(self):
+        energies, counts = np.unique(self.Energy, return_counts=True)
+        return energies, counts
+
+    #Sums of the probablity distribution should be equal to 1 as per equation 14 in week05 exercises
+    def normalization(self, P):
+        return np.sum(P)
+
+    def expectation_energy(self, P):
+        P = np.asarray(P)
+        return np.sum(P * self.Energy)
+    
+    def boltzmann(self, beta):
+        boltzmann_factors = np.exp(-beta * self.Energy)
+        Z = np.sum(boltzmann_factors)
+
+        P = boltzmann_factors / Z
+
+        return P,Z
+
+    def gibbs_entropy(self, P):
+        P = np.asarray(P)
+        P_positive = P[P > 0]
+
+        return -np.sum(P_positive * np.log(P_positive))
+
+class TwoBinsDescriptor(DescriptorBase):
+    centers = [1,1.5]
+    edges = list(np.array(centers) - 0.25) + [centers[-1] + 0.25]
+    width = (centers[1] - centers[0]) * 0.8
+    ylim = [0,4.5]
+
+    def __call__(self,pos):
+        dist_vector = pdist(pos)
+        hist = np.histogram(dist_vector,self.edges)
+        return hist[0].tolist()
+
+
+class ScalarField(torch.nn.Module):
+    def __init__(self, f, P0=[0.5, 0.5]):
+        super().__init__()
+        self.f = f
+        self.P0 = torch.nn.Parameter(torch.tensor(P0, requires_grad=True))
+
+
+    def forward(self):
+        y = self.f(self.P0[0], self.P0[1])  # A forward pass
+        return y
+
+
+class Parabola(torch.nn.Module):
+    def __init__(self, a=1.0, b=1.0, c=1.0):
+        super().__init__()
+
+        self.a = torch.nn.Parameter(torch.tensor(a))
+        self.b = torch.nn.Parameter(torch.tensor(b))
+        self.c = torch.nn.Parameter(torch.tensor(c))
+
+    def forward(self, x):
+        return self.a * x**2 + self.b * x + self.c
+
+class Gaussian(torch.nn.Module):
+    def __init__(self, x0=0.0, sigma=1.0, A=1.0):
+        super().__init__()
+        self.x0 = torch.nn.Parameter(torch.tensor(x0))
+        self.sigma = torch.nn.Parameter(torch.tensor(sigma))
+        self.A = torch.nn.Parameter(torch.tensor(A))
+
+    def forward(self,x):
+        gaussian =  self.A * torch.exp(-(x - self.x0)**2 / (2 * self.sigma**2))
+        return gaussian
+        
+
+class Circle(torch.nn.Module):
+    def __init__(self, x0=0.0, y0=0.0, r=1.0):
+        super().__init__()
+        self.x0 = torch.nn.Parameter(torch.tensor(x0))
+        self.y0 = torch.nn.Parameter(torch.tensor(y0))
+        self.r = torch.nn.Parameter(torch.tensor(r))
+
+    def forward(self,x,y):
+        distances = torch.sqrt((x-self.x0)**2 + (y - self.y0)**2)
+        return distances
+
+class SpringSystem(torch.nn.Module):
+    def __init__(self,l0,k, positions):
+        super().__init__()
+        self.l0 = l0
+        self.k = k
+        self.positions = torch.nn.Parameter(torch.tensor(positions),requires_grad=True)
+
+    #Finding the length of the spring given the anchor points and the position of the bead. 
+    #Current variant accepts the anchors via the positions list. Here the first index on the list is the anchor points.
+    def length(self,i):
+        x0 = self.positions[i + 1,0] - self.positions[i,0]
+        y0 = self.positions[i + 1,1] - self.positions[i,1]
+        l = torch.sqrt(x0**2 + y0**2)
+        return l
+
+    def forward(self):
+        energy_sum = 0.0
+        for i in range(len(self.positions) - 1):
+            l = self.length(i)
+            energy = 0.5 * self.k * (l - self.l0)**2
+            energy_sum += energy
+        return energy_sum
+        
+
+class SpringSystemWithGravity(SpringSystem):
+    def forward(self):
+        spring_energy = super().forward()
+        gravitational_energy = torch.sum(self.positions[:, 1])  # Assuming y is the vertical direction. This is because the gravitational energy is the sum of each of the beads potential energy.
+        energy_sum = spring_energy + gravitational_energy
+        return energy_sum
+        
+
+class YourModelName(torch.nn.Module):
+    def __init__(self,bias=False): #Changed it so it can be set to true or false. Thereby removing the need for more layers and hardcoding
+        super().__init__()
+        self.layer1 = torch.nn.Linear(1,1, bias = bias) #Bias = False to 
+    #A single affine layer  s.15 
+    def forward(self, x):
+        x =  x.view(-1,1)
+        x = self.layer1(x)
+        return x.flatten()
+
+
+class YourModelNameWithSiLU(torch.nn.Module):
+    def __init__(self): #Removed the bias line cause it didn't make sense
+        super().__init__()
+        self.net = torch.nn.Sequential(
+            torch.nn.Linear(1,1),
+            torch.nn.SiLU(),
+            torch.nn.Linear(1,1)
+        )
+
+    def forward(self, x):
+        x = x.view(-1,1)
+        x = self.net(x)
+        return x.flatten() 
+
+class YourModelNameWithTwoSiLU(torch.nn.Module):
+    def __init__(self): 
+        super().__init__()
+        self.net = torch.nn.Sequential(
+            torch.nn.Linear(1,1),
+            torch.nn.SiLU(),
+            torch.nn.Linear(1,1),
+            torch.nn.SiLU()
+        )
+
+    def forward(self, x):
+        x = x.view(-1,1)
+        x = self.net(x)
+        return x.flatten() 
+
+class YourModelNameWithSiLUButBroad(torch.nn.Module):
+    def __init__(self): 
+        super().__init__()
+        self.net = torch.nn.Sequential(
+            torch.nn.Linear(1,8), #Since we have input output in that order we want it to take 1 value of x and return 8 values of x
+            torch.nn.SiLU(),
+            torch.nn.Linear(8,1), #Same but in the other order.
+        )
+
+    def forward(self, x):
+        x = x.view(-1,1)
+        x = self.net(x)
+        return x.flatten() 
+
+
+class OverParameterizedModel(torch.nn.Module):
+    #Model that follows the 1->8->8->8->1 architecture.
+    def __init__(self): 
+        super().__init__()
+        self.net = torch.nn.Sequential(
+            torch.nn.Linear(1,8), #Since we have input output in that order we want it to take 1 value of x and return 8 values of x
+            torch.nn.SiLU(),
+            torch.nn.Linear(8,8),
+            torch.nn.SiLU(),
+            torch.nn.Linear(8,8),
+            torch.nn.SiLU(),
+            torch.nn.Linear(8,1)
+        )
+
+    def forward(self, x):
+        x = x.view(-1,1)
+        x = self.net(x)
+        return x.flatten() 
+
+
+class PhysicsAgnostic(torch.nn.Module):
+    def __init__(self, N_depth = 2, N_hidden_width=8): 
+        super().__init__()
+        layers = [torch.nn.Linear(1, N_hidden_width), torch.nn.SiLU()]    
+        for _ in range(N_depth - 2):
+            layers += [torch.nn.Linear(N_hidden_width,N_hidden_width), torch.nn.SiLU()]
+        layers += [torch.nn.Linear(N_hidden_width,1)]
+        self.layers = torch.nn.Sequential(*layers)
+        self.N_epochs_trained = 0
+
+    def forward(self, x):
+        return self.layers(x)
+
+    def prediction_and_derivative(self, x):
+        prediction = self.forward(x)
+        derivative = torch.autograd.grad(prediction, x, grad_outputs=torch.ones_like(prediction), create_graph=True)[0]
+        return prediction, derivative
+
+    def pinn_loss(self, t0, y0, t_random):
+        loss_initial = ((self(t0) - y0)**2).mean()
+
+        y_random, dydt_random = self.prediction_and_derivative(t_random)
+        rhs = 0.9 * y_random**2 * torch.cos(t_random)
+
+        loss_physics = ((dydt_random - rhs)**2).mean()
+        return loss_initial + loss_physics
+    
+    def train_pinn(self, t0, y0, tmin, tmax, epochs = 2500, lr=1e-3, on_checkpoint=None):
+        optimizer = torch.optim.Adam(self.parameters(),lr=lr)
+        for epoch in range(epochs):
+            optimizer.zero_grad()
+
+            t_random = tmin + (tmax - tmin) * torch.rand(10, 1)
+            t_random.requires_grad_(True)
+
+            loss = self.pinn_loss(t0, y0, t_random)
+            loss.backward()
+            optimizer.step()
+            if (epoch + 1) % (epochs // 5) == 0:
+                print(f"Epoch {epoch + 1}/{epochs}, Loss: {loss.item():.4f}")
+                if on_checkpoint is not None:
+                    on_checkpoint(epoch + 1, self)
+
+class RadioactiveDecay(PhysicsAgnostic):
+    def __init__(self, lambda0=0.1,w_physics=1.0):
+        super().__init__()
+        lambda0 = torch.tensor(lambda0, dtype=torch.float32)
+        l0 = torch.log(torch.expm1(lambda0))
+        self.l0 = torch.nn.Parameter(l0)
+        self.w_physics = w_physics
+
+    def rhs(self, c):
+        return -self.decay_constant_calc() * c
+
+    def decay_constant_calc(self):
+        return torch.nn.functional.softplus(self.l0)
+    
+    def pinn_loss(self, t0, y0, t_random):
+        loss_data, loss_physics = self.loss_components(t0, y0, t_random)
+        return loss_data + self.w_physics * loss_physics
+
+    def loss_components(self, t0, y0, t_random):
+        loss_initial = ((self(t0) - y0)**2).mean()
+        c_random, dcdt = self.prediction_and_derivative(t_random)
+
+        loss_physics = ((dcdt - self.rhs(c_random))**2).mean()
+        return loss_initial, loss_physics
+
+
+
+
+
+#plotter function for all nessecary systems used throughout the course. Hopefully.
 def plot_system(
-    system,
+    system=None,
     xmin=-3,
     xmax=3,
     kt=None,
@@ -354,9 +653,24 @@ def plot_system(
     N=1000,
     bins=50,
     plot_potential=True,
-    plot_probability=True):
+    plot_probability=True,
+    x=None,
+    y=None,
+    label=None):
+
     if ax is None:
         fig, ax = plt.subplots()
+
+    ax.grid(True)
+
+    if x is not None and y is not None:
+        ax.plot(x, y, label=label)
+
+        if label is not None:
+            ax.legend()
+
+        return ax
+
 
     xs = np.linspace(xmin, xmax, N)
 
@@ -374,15 +688,8 @@ def plot_system(
         ax.plot(xs, P, label="Probability density")
 
     if sample is not None:
-        ax.hist(
-            sample,
-            bins=bins,
-            density=True,
-            alpha=0.4,
-            label="Sample"
-        )
+        ax.hist(sample, bins=bins, density=True, alpha=0.4, label="Sample")
 
     ax.set_xlabel("x")
     ax.legend()
-
     return ax

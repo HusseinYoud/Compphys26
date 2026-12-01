@@ -16,3 +16,23 @@ out/
 
 #Ignore my portfolio files
 /Portfolio/
+
+
+# Python cache and bytecode
+__pycache__/
+*.pyc
+*.pyo
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+
+# Temporary files
+tmp/
+*.tmp
+
+# VS Code local settings
+.vscode/
+
+# Python virtual environments
+.venv/
+venv/
