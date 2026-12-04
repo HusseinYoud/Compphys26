@@ -1,3 +1,4 @@
+from matplotlib import cm
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy.special import gammaln
@@ -639,7 +640,105 @@ class RadioactiveDecay(PhysicsAgnostic):
         return loss_initial, loss_physics
 
 
+class Potential2D:
+    xmin = -5
+    xmax = 5
+    ymin = -5
+    ymax = 5
+    @classmethod
+    def limits(cls):
+        return ([cls.xmin , cls.xmax], [cls.ymin , cls.ymax])
+    x1, y1 = -2.0, 0.0
+    x2, y2 = 2.0, 0.0
+    alpha = 10.0
+    def __init__(self , k1x=2.0, k1y=5.0,
+            k2x=2.0, k2y=0.5, deltaE=1):
+        self.k1x = k1x
+        self.k1y = k1y
+        self.k2x = k2x
+        self.k2y = k2y
+        self.deltaE = deltaE
+    def V1(self , x, y):
+        return 0.5 * (self.k1x * (x - self.x1)**2 + self.k1y * (y - self.y1)**2)
+    def V2(self , x, y):
+        return 0.5 * (self.k2x * (x - self.x2)**2 + self.k2y * (y - self.y2)**2) + self.deltaE
+    
+    def V(self, x, y):
+        a = -self.alpha * self.V1(x, y)
+        b = -self.alpha * self.V2(x, y)
+        return -np.logaddexp(a, b) / self.alpha
 
+    def metropolis_Monte_Carlo(self, kt, n_steps=100000, x0=0, y0=0, step_size=0.5):
+        x = x0
+        y = y0
+        sample = []
+        for _ in range(n_steps):
+            new_x = np.random.uniform(self.xmin, self.xmax)
+            new_y = np.random.uniform(self.ymin, self.ymax)
+
+            delta_e = self.V(new_x, new_y) - self.V(x, y)
+            
+            if delta_e <= 0:
+                    x = new_x
+                    y = new_y
+            elif np.random.rand() < np.exp(-delta_e / kt):
+                    x = new_x
+                    y = new_y
+            sample.append((x,y))
+        return np.array(sample)
+
+##Qoute: "The main reason behind this is that when the inputs are very small to exceed the normal range of the floating point numbers, then summing up the exponentials within the logarithm function doesn’t return accurate results. 
+## Thusly, logaddexp( ) is predominantly used in statistics for returning accurate results, when the calculated probabilities of events are very small."
+#I forhold til at bruge np.logaddexp() i stedet for np.log(np.exp() + np.exp()) Source : https://www.askpython.com/python-modules/numpy/numpy-logaddexp
+
+    def contour_of_potential_energy(self , ax):
+        Nc = 50
+        Xs, Ys = np.meshgrid(np.linspace(self.xmin , self.xmax , Nc),np.linspace(self.ymin , self.ymax , Nc))
+        Es = self.V(Xs, Ys)
+        levels = np.geomspace(1, 10, 6)
+        ax.contourf(Xs, Ys, Es, levels=levels , cmap=cm.YlGnBu)
+        ax.contour(Xs, Ys, Es, levels=levels , colors="k")
+        ax.set_title("V(x,y)")
+        ax.set_xlabel("x")
+        ax.set_ylabel("y")
+        ax.grid(True)
+                      
+    def plot1d(self , ax):
+        xs = np.linspace(self.xmin , self.xmax , 1000)
+        zs = self.V(xs, 0)
+        ax.plot(xs, zs)
+        ax.set_title("V(x,0)")
+        ax.set_ylim([-0.5, 13.5])
+        ax.grid(True)
+
+
+class Calc(torch.nn.Module):
+    def __init__(self , r0=1.0, a=4.0, eps=2.5, rcut=1.0, lamb=0.5, gauss_r0=np.sqrt(2.0), gauss_sig=0.05, gauss_eps=-10.):
+        super().__init__()
+        # Learnable parameters
+        self.r0 = torch.nn.Parameter(torch.tensor(r0))
+        self.a = torch.nn.Parameter(torch.tensor(a))
+        self.eps = torch.nn.Parameter(torch.tensor(eps))
+        self.gauss_r0 = torch.nn.Parameter(torch.tensor(gauss_r0))
+        self.gauss_sig = torch.nn.Parameter(torch.tensor(gauss_sig))
+        self.gauss_eps = torch.nn.Parameter(torch.tensor(gauss_eps))
+        self.rcut = torch.nn.Parameter(torch.tensor(rcut))
+        self.lamb = torch.nn.Parameter(torch.tensor(lamb))
+
+    def cosine_cutoff(self , r):
+        f = torch.zeros_like(r)
+        mask1 = r <= self.rcut
+        mask2 = (r > self.rcut) & (r < self.rcut + self.lamb)
+        f[mask1] = 1.0
+        f[mask2] = 0.5 + 0.5 * torch.cos(torch.pi * (r[mask2] - self.rcut) / self.lamb)
+        return f
+    def V(self , r):
+        f = self.cosine_cutoff(r)
+        g = self.gauss_eps * torch.exp(-((r - self.gauss_r0)**2) / self. gauss_sig**2)
+        morse = self.eps * ((1.0 - torch.exp(-self.a * (r - self.r0)))**2 - 1.0)
+        return f * (g + morse)
+    def forward(self , r):
+        return self.V(r)
 
 
 #plotter function for all nessecary systems used throughout the course. Hopefully.

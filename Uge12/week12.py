@@ -1,6 +1,6 @@
 import numpy as np
-from week03 import AtomicClusterBase2
-from week07 import DescriptorBase
+from Uge3.week03 import AtomicClusterBase2
+from Uge7.week07 import DescriptorBase
 from scipy.spatial.distance import pdist, squareform
 from scipy.special import erf
 
